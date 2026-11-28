@@ -17,6 +17,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import freshcart.inventory.client.NotificationClient;
 import freshcart.inventory.model.Inventory;
 import freshcart.inventory.repository.InventoryRepository;
 
@@ -25,6 +26,9 @@ class InventoryServiceTest {
 
 	@Mock
 	private InventoryRepository inventoryRepository;
+
+	@Mock
+	private NotificationClient notificationClient;
 
 	@InjectMocks
 	private InventoryService inventoryService;
@@ -94,6 +98,19 @@ class InventoryServiceTest {
 		Object result = inventoryService.updateInventory(1L, updated);
 		assertTrue(result instanceof Inventory);
 		assertEquals(150, ((Inventory) result).getAvailableQuantity());
+		verify(notificationClient, times(1)).triggerStockReplenished(1L, 150);
+	}
+
+	@Test
+	@DisplayName("reserve: Triggers low stock notification when stock falls to 10 or below")
+	void testReserve_TriggersLowStockNotification() {
+		stockMilk.setAvailableQuantity(15);
+		when(inventoryRepository.findById(1L)).thenReturn(Optional.of(stockMilk));
+		when(inventoryRepository.save(any(Inventory.class))).thenAnswer(i -> i.getArgument(0));
+
+		inventoryService.reserve(1L, 7); // remaining: 8 <= 10
+
+		verify(notificationClient, times(1)).triggerLowStockAlert(1L, 8, 10);
 	}
 
 	@Test

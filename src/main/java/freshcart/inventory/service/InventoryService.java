@@ -7,6 +7,7 @@ import java.util.Map;
 
 import org.springframework.stereotype.Service;
 
+import freshcart.inventory.client.NotificationClient;
 import freshcart.inventory.model.Inventory;
 import freshcart.inventory.repository.InventoryRepository;
 
@@ -14,9 +15,11 @@ import freshcart.inventory.repository.InventoryRepository;
 public class InventoryService {
 
 	private final InventoryRepository inventoryRepository;
+	private final NotificationClient notificationClient;
 
-	public InventoryService(InventoryRepository inventoryRepository) {
+	public InventoryService(InventoryRepository inventoryRepository, NotificationClient notificationClient) {
 		this.inventoryRepository = inventoryRepository;
+		this.notificationClient = notificationClient;
 	}
 
 	/** Initializes a dark-store inventory record for a product (ADMIN). */
@@ -40,7 +43,10 @@ public class InventoryService {
 		return inventoryRepository.findById(productId).<Object>map(existing -> {
 			existing.setAvailableQuantity(updated.getAvailableQuantity());
 			existing.setLastUpdated(LocalDateTime.now());
-			return inventoryRepository.save(existing);
+			Inventory saved = inventoryRepository.save(existing);
+			// Notify StockRefillNotificationService that stock has been replenished
+			notificationClient.triggerStockReplenished(productId, saved.getAvailableQuantity());
+			return saved;
 		}).orElseGet(() -> notFound(productId));
 	}
 
@@ -64,9 +70,15 @@ public class InventoryService {
 			return response;
 		}
 
-		inventory.setAvailableQuantity(inventory.getAvailableQuantity() - quantity);
+		int remaining = inventory.getAvailableQuantity() - quantity;
+		inventory.setAvailableQuantity(remaining);
 		inventory.setLastUpdated(LocalDateTime.now());
 		inventoryRepository.save(inventory);
+
+		// If remaining stock hits low threshold (10 or below), automatically trigger refill alert
+		if (remaining <= 10) {
+			notificationClient.triggerLowStockAlert(productId, remaining, 10);
+		}
 
 		Map<String, Object> response = new HashMap<>();
 		response.put("status", "success");
